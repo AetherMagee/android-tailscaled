@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.106.5-r2
+
+- Tailscale [v1.106.5](https://github.com/tailscale/tailscale/releases/tag/v1.106.5)
+
 ## v1.106.4-r2
 
 - Tailscale [v1.106.4](https://github.com/tailscale/tailscale/releases/tag/v1.106.4)
