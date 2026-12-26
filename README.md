@@ -35,15 +35,15 @@ The toggle requires a writable hosts file from an enabled module. Supported setu
 
 To use bindhosts without ad blocking, keep the module enabled, turn off scheduled blocklist updates and run `su -c 'sh /data/adb/modules/bindhosts/bindhosts.sh --force-reset'`. This resets the file to localhost and bindhosts custom entries. Running bindhosts' Action or updating its lists can restore blocking.
 
-Every 30 seconds, the helper checks `tailscale status --json` for this device and peers in the current tailnet, including offline devices. Apps using Android's resolver can use short names like `nas` and full names like `nas.example.ts.net`. Existing hosts entries take priority. Short names can shadow LAN names, and apps that read the hosts file can see these device names and addresses.
+The helper subscribes to the local daemon's event stream and syncs names at startup, on reconnect and when devices or connection state change. It includes this device and offline peers in the current tailnet. Apps using Android's resolver can use short names like `nas` and full names like `nas.example.ts.net`. Existing hosts entries take priority. Short names can shadow LAN names, and apps that read the hosts file can see these device names and addresses.
 
-The helper maintains a marked block and restores it if a hosts manager rewrites the file. Disconnecting or logging out clears the block on the next check. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the provider is available. Turn off sync before removing the hosts provider.
+The helper uses inotify to restore its marked block if a hosts manager rewrites the file. Disconnecting or logging out clears the block when the daemon reports the change. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the provider is available. Turn off sync before removing the hosts provider.
 
 ### Cellular and idle behavior
 
 The daemon uses Android's TCP keepalive defaults and skips captive portal probes on `rmnet` and `ccmni` cellular interfaces, including their `v4-` counterparts. After a brief sleep it checks for network changes locally. A Wi-Fi or cellular handoff still triggers network discovery, as does waking after 10 minutes or more.
 
-Staying reachable still requires some traffic, including control and relay messages. The optional hosts sync reads the local daemon over a Unix socket and does not ping peers.
+Staying reachable still requires some traffic, including control and relay messages. Optional hosts sync waits for local socket and file events without polling, scheduling wakeups or pinging peers. If the socket or hosts provider becomes unavailable, the helper retries with exponential backoff.
 
 ### Routing priority
 

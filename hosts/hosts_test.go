@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,11 +20,8 @@ func write(t *testing.T, path, data string) {
 }
 
 func TestStatus(t *testing.T) {
-	cli := filepath.Join(t.TempDir(), "tailscale")
-	write(t, cli, `#!/bin/sh
-[ "$*" = "status --json" ] || exit 1
-cat <<'JSON'
-{
+	var s status
+	err := json.Unmarshal([]byte(`{
   "BackendState": "Running",
   "CurrentTailnet": {"MagicDNSSuffix": "tail.ts.net"},
   "Self": {"DNSName": "phone.tail.ts.net.", "TailscaleIPs": ["100.64.0.1"]},
@@ -34,10 +31,7 @@ cat <<'JSON'
     "invalid": {"InNetworkMap":true,"DNSName":"bad\\nname.tail.ts.net.","TailscaleIPs":["100.64.0.4"]},
     "removed": {"InNetworkMap":false,"DNSName":"gone.tail.ts.net.","TailscaleIPs":["100.64.0.5"]}
   }
-}
-JSON
-`)
-	s, err := readStatus(context.Background(), cli)
+}`), &s)
 	if err != nil {
 		t.Fatal(err)
 	}

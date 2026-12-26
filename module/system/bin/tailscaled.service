@@ -61,7 +61,7 @@ start() {
 		echo "tailscaled started (pid $p)"
 		set_desc "running"
 		if [ "$SYNC_HOSTS" = 1 ]; then
-			nohup "$HOSTS" watch "${BIN%/*}/tailscale" "$p" >>"$LOG" 2>&1 </dev/null &
+			nohup "$HOSTS" watch "$DATA/tailscaled.sock" "$p" >>"$LOG" 2>&1 </dev/null &
 			echo $! >"$HOSTS_PIDFILE"
 		fi
 	else

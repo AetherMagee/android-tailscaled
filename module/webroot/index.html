@@ -361,7 +361,7 @@ async function loadConf() {
 	// Allow turning sync off if the provider disappeared.
 	sync.disabled = hosts.errno !== 0 && !sync.checked;
 	$("hosts-help").textContent = hosts.errno === 0
-		? "Sync short and full device names to Systemless Hosts every 30 seconds. Existing entries take priority."
+		? "Sync short and full device names to Systemless Hosts when devices change. Existing entries take priority."
 		: (sync.checked ? "Sync unavailable. " : "") + "Enable writable Systemless Hosts and reboot.";
 	const pref = get("IP_RULE_PRIORITY", "9999");
 	const known = ["9999", "5270"].includes(pref);

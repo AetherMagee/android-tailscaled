@@ -161,6 +161,10 @@ func (c *cache) update(f *os.File, records []string) error {
 	if err != nil {
 		return err
 	}
+	// A provider can replace the path between open and inotify registration.
+	if current, err := os.Stat(f.Name()); err != nil || !os.SameFile(before, current) {
+		return errors.New("hosts replaced during sync, retrying later")
+	}
 	if unchanged(c.file, before) && slices.Equal(c.records, records) {
 		return nil
 	}
@@ -198,61 +202,19 @@ func (c *cache) update(f *os.File, records []string) error {
 	return nil
 }
 
-func syncHosts(c *cache, records []string, cleanup bool) error {
-	f, err := openHosts(hostsPath, modules, "/proc/self/mountinfo", cleanup)
+type provider func(cleanup bool) (*os.File, error)
+
+var systemHosts provider = func(cleanup bool) (*os.File, error) {
+	return openHosts(hostsPath, modules, "/proc/self/mountinfo", cleanup)
+}
+
+func (open provider) clean() error {
+	f, err := open(true)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return c.update(f, records)
-}
-
-func readStatus(ctx context.Context, cli string) (status, error) {
-	var s status
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, cli, "status", "--json").Output()
-	if err != nil {
-		return s, err
-	}
-	err = json.Unmarshal(out, &s)
-	return s, err
-}
-
-func watch(cli string, pid int) {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	defer stop()
-	var c cache
-	var lastError string
-	for ctx.Err() == nil {
-		if syscall.Kill(pid, 0) == syscall.ESRCH {
-			if err := syncHosts(&c, nil, true); err != nil {
-				log.Print(err)
-			}
-			return
-		}
-		s, err := readStatus(ctx, cli)
-		if ctx.Err() != nil {
-			return
-		}
-		if err == nil {
-			err = syncHosts(&c, s.records(), false)
-		}
-		if err == nil {
-			lastError = ""
-		} else if err.Error() != lastError {
-			log.Print(err)
-			lastError = err.Error()
-		}
-		delay := 30 * time.Second
-		if s.BackendState == "Starting" {
-			delay = 3 * time.Second
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(delay):
-		}
-	}
+	return (&cache{}).update(f, nil)
 }
 
 func main() {
@@ -260,13 +222,13 @@ func main() {
 	log.SetFlags(0)
 	switch {
 	case len(os.Args) == 2 && os.Args[1] == "check":
-		f, err := openHosts(hostsPath, modules, "/proc/self/mountinfo", false)
+		f, err := systemHosts(false)
 		if err != nil {
 			log.Fatal(err)
 		}
 		f.Close()
 	case len(os.Args) == 2 && os.Args[1] == "clean":
-		if err := syncHosts(&cache{}, nil, true); err != nil {
+		if err := systemHosts.clean(); err != nil {
 			log.Fatal(err)
 		}
 	case len(os.Args) == 4 && os.Args[1] == "watch":
@@ -274,8 +236,15 @@ func main() {
 		if err != nil || pid <= 1 {
 			log.Fatal("invalid daemon pid")
 		}
-		watch(os.Args[2], pid)
+		socket := os.Args[2]
+		// The pre-update service can launch the staged helper before reboot.
+		if filepath.Base(socket) == "tailscale" {
+			socket = "/data/adb/tailscale/tailscaled.sock"
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+		systemHosts.watch(ctx, socket, pid)
 	default:
-		log.Fatal("usage: ts-hosts check | clean | watch CLI PID")
+		log.Fatal("usage: ts-hosts check | clean | watch SOCKET PID")
 	}
 }
