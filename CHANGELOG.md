@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.106.7-r5
+
+- Sync tailnet names on local events instead of polling every 30 seconds
+
 ## v1.106.7-r4
 
 - Support NoMount hosts redirects for tailnet name resolution

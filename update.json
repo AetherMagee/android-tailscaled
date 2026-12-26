@@ -1,6 +1,6 @@
 {
-  "version": "v1.106.7-r4",
-  "versionCode": 110600704,
-  "zipUrl": "https://github.com/AetherMagee/android-tailscaled/releases/download/v1.106.7-r4/android-tailscaled-v1.106.7-r4.zip",
+  "version": "v1.106.7-r5",
+  "versionCode": 110600705,
+  "zipUrl": "https://github.com/AetherMagee/android-tailscaled/releases/download/v1.106.7-r5/android-tailscaled-v1.106.7-r5.zip",
   "changelog": "https://raw.githubusercontent.com/AetherMagee/android-tailscaled/main/CHANGELOG.md"
 }
