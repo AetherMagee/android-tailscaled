@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.106.7-r4
+
+- Support NoMount hosts redirects for tailnet name resolution
+
 ## v1.106.7-r3
 
 - Sync tailnet hostnames to systemless hosts
