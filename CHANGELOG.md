@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.106.7-r3
+
+- Sync tailnet hostnames to systemless hosts
+- Reduce unnecessary network activity on Android
+
 ## v1.106.7-r2
 
 - Tailscale [v1.106.7](https://github.com/tailscale/tailscale/releases/tag/v1.106.7)
