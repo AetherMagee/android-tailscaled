@@ -165,3 +165,61 @@ func TestProviderAndSync(t *testing.T) {
 	check(false, false)
 	check(true, true)
 }
+
+func TestNoMount(t *testing.T) {
+	dir := t.TempDir()
+	root, path, info := dir+"/modules", dir+"/system/etc/hosts", dir+"/mountinfo"
+	provider := root + "/bindhosts"
+	source, nm := provider+"/system/etc/hosts", root+"/nomount/bin/nm"
+	for _, file := range []string{path, source, nm} {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, info, "")
+	write(t, path, "system file\n")
+	write(t, source, "127.0.0.1 localhost\n")
+	write(t, nm, `#!/bin/sh
+[ "$*" = "rule list --json" ] || exit 1
+cat "$0.json"
+`)
+	rule := `{"virtual":"` + path + `","real":"` + source + `"}`
+	valid := `[{"virtual":"/other","whiteout":true},` + rule + `]`
+	check := func(rules string, cleanup, want bool) {
+		t.Helper()
+		write(t, nm+".json", rules)
+		f, err := openHosts(path, root, info, cleanup)
+		if f != nil {
+			defer f.Close()
+			if f.Name() != source {
+				t.Fatalf("opened %q instead of the backing file", f.Name())
+			}
+		}
+		if (err == nil) != want {
+			t.Fatalf("rules %s: want available=%v, got %v", rules, want, err)
+		}
+	}
+	check(valid, false, false) // installed but inactive
+	if err := os.Symlink(root+"/nomount", dir+"/metamodule"); err != nil {
+		t.Fatal(err)
+	}
+	check(valid, false, true)
+	for _, bad := range []string{
+		"[]", "invalid", "[" + rule + "," + rule + "]",
+		strings.Replace(valid, source, path, 1),
+		strings.Replace(valid, path, "/other", 1),
+		strings.Replace(valid, `"real":`, `"uid":1000,"real":`, 1),
+	} {
+		check(bad, false, false)
+	}
+	write(t, provider+"/disable", "")
+	check(valid, false, false)
+	check(valid, true, true)
+	if err := os.Rename(source, source+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, source); err != nil {
+		t.Fatal(err)
+	}
+	check(valid, true, false)
+}

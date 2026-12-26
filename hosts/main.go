@@ -25,7 +25,49 @@ const (
 	modules   = "/data/adb/modules"
 )
 
-var unavailable = errors.New("enable Systemless Hosts and reboot to activate a writable hosts mount")
+var unavailable = errors.New("enable Systemless Hosts and reboot to activate a writable hosts file")
+
+func enabled(dir string) bool {
+	for _, flag := range []string{"disable", "remove"} {
+		if _, err := os.Stat(filepath.Join(dir, flag)); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+// NoMount redirects file opens without a mount or matching inode numbers.
+// Only accept a single, global file rule. UID filters and other special
+// rules add fields beyond "virtual" and "real".
+func noMountSource(root, path string, cleanup bool) (string, error) {
+	dir := filepath.Join(root, "nomount")
+	active, err := filepath.EvalSymlinks(filepath.Join(root, "..", "metamodule"))
+	if err != nil || active != dir || (!cleanup && !enabled(dir)) {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin/nm"), "rule", "list", "--json").Output()
+	if err != nil {
+		return "", fmt.Errorf("query NoMount rules: %w", err)
+	}
+	var rules []map[string]any
+	if err := json.Unmarshal(out, &rules); err != nil {
+		return "", fmt.Errorf("decode NoMount rules: %w", err)
+	}
+	var source string
+	for _, rule := range rules {
+		if rule["virtual"] != path {
+			continue
+		}
+		real, _ := rule["real"].(string)
+		if source != "" || len(rule) != 2 || real == "" {
+			return "", unavailable
+		}
+		source = real
+	}
+	return source, nil
+}
 
 // Magisk bind-mounts the module file. Some KernelSU/APatch providers mount
 // /system/etc themselves with their module directory as the overlay upperdir.
@@ -60,27 +102,39 @@ func openHosts(path, root, mountInfo string, cleanup bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	redirect, err := noMountSource(root, path, cleanup)
+	if err != nil {
+		return nil, err
+	}
 	for _, source := range sources {
 		dir := strings.TrimSuffix(source, "/system/etc/hosts")
-		if !cleanup {
-			if _, err := os.Stat(dir + "/disable"); !os.IsNotExist(err) {
-				continue
-			}
-			if _, err := os.Stat(dir + "/remove"); !os.IsNotExist(err) {
-				continue
-			}
+		if !cleanup && !enabled(dir) {
+			continue
 		}
 		src, err := os.Lstat(source)
-		if err != nil || !src.Mode().IsRegular() || !mounted(string(info), path, source, os.SameFile(current, src)) {
+		if err != nil || !src.Mode().IsRegular() {
+			continue
+		}
+		target, expected := path, current
+		if redirect != "" {
+			// Open only a known module file, never an arbitrary CLI-supplied path.
+			if source != redirect {
+				continue
+			}
+			if resolved, err := filepath.EvalSymlinks(source); err != nil || resolved != source {
+				continue
+			}
+			target, expected = source, src
+		} else if !mounted(string(info), path, source, os.SameFile(current, src)) {
 			continue
 		}
 		// Never create, replace or remount the system file. Opening without
 		// O_TRUNC tests write access even on a read-only mount as root.
-		f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+		f, err := os.OpenFile(target, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 		if err != nil {
 			return nil, fmt.Errorf("systemless hosts is not writable: %w", err)
 		}
-		if st, err := f.Stat(); err == nil && os.SameFile(st, current) {
+		if st, err := f.Stat(); err == nil && os.SameFile(st, expected) {
 			return f, nil
 		}
 		f.Close()

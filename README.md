@@ -29,13 +29,15 @@ Toggling the module in the root manager stops/starts the daemon immediately. Mar
 
 ### Resolve tailnet hostnames
 
-Enable **Systemless Hosts** in your root manager and reboot. In the WebUI, go to **Daemon → Resolve tailnet hostnames → Save and restart**. You can also set `SYNC_HOSTS=1` in `tailscaled.conf` and restart the service. It's off by default.
+Enable a systemless hosts provider in your root manager and reboot. In the WebUI, go to **Daemon → Resolve tailnet hostnames → Save and restart**. You can also set `SYNC_HOSTS=1` in `tailscaled.conf` and restart the service. It's off by default.
 
-The toggle requires a writable `/system/etc/hosts` mounted from an enabled module. The check recognizes a direct file bind mount (Magisk) or an overlay on `/system/etc` with the module's `system/etc` as its upper directory (some KernelSU/APatch providers). Run `tailscaled.service hosts-check` to diagnose an unavailable toggle.
+The toggle requires a writable hosts file from an enabled module. Supported setups include direct file bind mounts, overlays on `/system/etc` with the module's `system/etc` as the upper directory, and NoMount (e.g. bindhosts on KernelSU). For NoMount, the helper checks for a single global rule redirecting `/system/etc/hosts` to the provider's `system/etc/hosts` file and writes directly to that file. Run `tailscaled.service hosts-check` to diagnose an unavailable toggle.
+
+To use bindhosts without ad blocking, keep the module enabled, turn off scheduled blocklist updates and run `su -c 'sh /data/adb/modules/bindhosts/bindhosts.sh --force-reset'`. This resets the file to localhost and bindhosts custom entries. Running bindhosts' Action or updating its lists can restore blocking.
 
 Every 30 seconds, the helper checks `tailscale status --json` for this device and peers in the current tailnet, including offline devices. Apps using Android's resolver can use short names like `nas` and full names like `nas.example.ts.net`. Existing hosts entries take priority. Short names can shadow LAN names, and apps that read the hosts file can see these device names and addresses.
 
-The helper maintains a marked block and restores it if a hosts manager rewrites the file. Disconnecting or logging out clears the block on the next check. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the mount is available. Turn off sync before removing the hosts provider.
+The helper maintains a marked block and restores it if a hosts manager rewrites the file. Disconnecting or logging out clears the block on the next check. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the provider is available. Turn off sync before removing the hosts provider.
 
 ### Cellular and idle behavior
 
