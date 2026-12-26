@@ -33,6 +33,7 @@ git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$ROOT"/pat
 
 cd "$SRC"
 if [ -z "${SKIP_TESTS:-}" ]; then
+	(cd "$ROOT/hosts" && go test ./...)
 	echo "==> testing patched packages"
 	# shellcheck disable=SC2086
 	go test -skip "$TEST_SKIP" $TEST_PKGS
@@ -48,6 +49,8 @@ STAGE="$WORK/module"
 rm -rf "$STAGE" && cp -r "$ROOT/module" "$STAGE"
 mkdir -p "$STAGE/system/bin"
 cp "$WORK/tailscaled" "$STAGE/system/bin/tailscaled" # customize.sh adds the tailscale symlink
+(cd "$ROOT/hosts" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+	go build -trimpath -ldflags="-s -w" -o "$STAGE/scripts/ts-hosts" .)
 sed -i -e "s/^version=.*/version=$VERSION/" -e "s/^versionCode=.*/versionCode=$VERSION_CODE/" "$STAGE/module.prop"
 
 ZIP="$DIST/android-tailscaled-$VERSION.zip"

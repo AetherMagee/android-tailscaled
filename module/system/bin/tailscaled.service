@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# tailscaled.service {start|stop|restart|status|log}
+# tailscaled.service {start|stop|restart|status|hosts-check|log}
 # Thin service manager; everything else is plain `tailscale`.
 
 MODDIR=/data/adb/modules/android-tailscaled
@@ -10,6 +10,8 @@ PIDFILE=$DATA/tailscaled.pid
 # A freshly installed/updated module sits in modules_update until reboot; prefer it.
 BIN=/data/adb/modules_update/android-tailscaled/system/bin/tailscaled
 [ -x "$BIN" ] || BIN=$MODDIR/system/bin/tailscaled
+HOSTS=${BIN%/system/bin/tailscaled}/scripts/ts-hosts
+HOSTS_PIDFILE=$DATA/ts-hosts.pid
 
 pid() {
 	p=$(cat "$PIDFILE" 2>/dev/null) || return 1
@@ -20,9 +22,24 @@ set_desc() {
 	sed -i "s|^description=.*|description=[$1] Upstream tailscaled in kernel TUN mode for rooted Android.|" "$MODDIR/module.prop" 2>/dev/null
 }
 
+stop_hosts() {
+	[ -s "$HOSTS_PIDFILE" ] || return 0
+	h=$(cat "$HOSTS_PIDFILE")
+	if [ -n "$h" ] && grep -q '/scripts/ts-hosts' "/proc/$h/cmdline" 2>/dev/null; then
+		kill "$h"
+		i=0
+		while [ -d "/proc/$h" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	fi
+	# Also clean after a crash or reboot, even if the setting is now off.
+	if "$HOSTS" clean; then
+		: >"$HOSTS_PIDFILE"
+	fi
+}
+
 start() {
 	if p=$(pid); then echo "tailscaled already running (pid $p)"; return 0; fi
-	PORT=41641 TUN=tailscale0 IP_RULE_PRIORITY=9999 EXTRA_ARGS=""
+	stop_hosts
+	PORT=41641 TUN=tailscale0 IP_RULE_PRIORITY=9999 EXTRA_ARGS="" SYNC_HOSTS=0
 	# shellcheck source=/dev/null
 	[ -f "$CONF" ] && . "$CONF"
 
@@ -37,12 +54,16 @@ start() {
 	# tailscaled puts its rule at base+70.
 	# shellcheck disable=SC2086
 	TS_DEBUG_FIREWALL_MODE=iptables TS_IP_POLICY_PREF_BASE=$((IP_RULE_PRIORITY - 70)) \
-		nohup "$BIN" --statedir="$DATA" --port="$PORT" --tun="$TUN" $EXTRA_ARGS >"$LOG" 2>&1 &
+		nohup "$BIN" --statedir="$DATA" --port="$PORT" --tun="$TUN" $EXTRA_ARGS >>"$LOG" 2>&1 &
 	echo $! >"$PIDFILE"
 	sleep 1
 	if p=$(pid); then
 		echo "tailscaled started (pid $p)"
 		set_desc "running"
+		if [ "$SYNC_HOSTS" = 1 ]; then
+			nohup "$HOSTS" watch "${BIN%/*}/tailscale" "$p" >>"$LOG" 2>&1 </dev/null &
+			echo $! >"$HOSTS_PIDFILE"
+		fi
 	else
 		echo "tailscaled failed to start, see $LOG"
 		tail -n 5 "$LOG"
@@ -52,6 +73,7 @@ start() {
 }
 
 stop() {
+	stop_hosts
 	p=$(pid) || { echo "tailscaled not running"; set_desc "stopped"; return 0; }
 	kill "$p"
 	# tailscaled removes its routes and iptables rules on SIGTERM.
@@ -70,9 +92,10 @@ restart) stop && start ;;
 status)
 	if p=$(pid); then echo "running (pid $p)"; else echo "stopped"; exit 1; fi
 	;;
+hosts-check) "$HOSTS" check ;;
 log) tail -n "${2:-100}" -f "$LOG" ;;
 *)
-	echo "usage: tailscaled.service {start|stop|restart|status|log [lines]}"
+	echo "usage: tailscaled.service {start|stop|restart|status|hosts-check|log [lines]}"
 	exit 1
 	;;
 esac

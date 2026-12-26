@@ -19,13 +19,23 @@ Updates arrive through the root manager's built-in module updater.
 | | |
 |---|---|
 | `tailscale ...` | the normal Tailscale CLI |
-| `tailscaled.service {start\|stop\|restart\|status\|log}` | manage the daemon |
+| `tailscaled.service {start\|stop\|restart\|status\|hosts-check\|log}` | manage the daemon and check Systemless Hosts |
 | `/data/adb/tailscale/tailscaled.conf` | daemon settings (port, TUN/userspace, rule priority, extra flags) |
 | `/data/adb/tailscale/` | node state, socket and logs; kept on uninstall |
 
 On KernelSU, `tailscale` and `tailscaled.service` are on PATH only with a mounting metamodule (e.g. meta-overlayfs). Without one, the daemon, WebUI and Action button still work; call the CLI by full path: `/data/adb/modules/android-tailscaled/system/bin/tailscale`.
 
-Toggling the module in the root manager stops/starts the daemon immediately. A module that was disabled at boot needs a reboot (or the WebUI's Start button) after re-enabling.
+Toggling the module in the root manager stops/starts the daemon immediately. Marking it for removal also stops the daemon so it can clean up hosts before reboot. A module that was disabled at boot needs a reboot (or the WebUI's Start button) after re-enabling.
+
+### Resolve tailnet hostnames
+
+Enable **Systemless Hosts** in your root manager and reboot. In the WebUI, go to **Daemon → Resolve tailnet hostnames → Save and restart**. You can also set `SYNC_HOSTS=1` in `tailscaled.conf` and restart the service. It's off by default.
+
+The toggle requires a writable `/system/etc/hosts` mounted from an enabled module. The check recognizes a direct file bind mount (Magisk) or an overlay on `/system/etc` with the module's `system/etc` as its upper directory (some KernelSU/APatch providers). Run `tailscaled.service hosts-check` to diagnose an unavailable toggle.
+
+Every 30 seconds, the helper checks `tailscale status --json` for this device and peers in the current tailnet, including offline devices. Apps using Android's resolver can use short names like `nas` and full names like `nas.example.ts.net`. Existing hosts entries take priority. Short names can shadow LAN names, and apps that read the hosts file can see these device names and addresses.
+
+The helper maintains a marked block and restores it if a hosts manager rewrites the file. Disconnecting or logging out clears the block on the next check. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the mount is available. Turn off sync before removing the hosts provider.
 
 ### Routing priority
 
@@ -53,7 +63,7 @@ Also omitted from the build: `portlist` (no reporting of listening services to t
 ## Limitations
 
 - arm64 only.
-- MagicDNS names don't resolve system-wide yet (Android resolves through netd). Tailnet IPs work; 100.100.100.100 answers direct queries.
+- Hosts sync covers device names only. It doesn't configure split DNS, and apps with their own resolver can bypass it. Tailnet IPs work and 100.100.100.100 answers direct queries.
 - Tailscale SSH supports only the `root` user (`ssh root@<device>`); allow it in your tailnet policy.
 - Advertising an exit node or subnet routes is untested.
 - Android's per-app background network restrictions apply to tailnet traffic, the same as for any VPN.
