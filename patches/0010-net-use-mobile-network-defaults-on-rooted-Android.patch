@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aether <aether@slop.sc>
+Date: Sat, 26 Dec 2026 23:33:40 +0300
+Subject: [PATCH] net: use mobile network defaults on rooted Android
+
+Select mobile TCP keepalives and captive portal exclusions even in a Linux build. On brief wakes check for actual interface changes before signaling the engine. Keep long sleep recovery because a standalone daemon has no Android app network callbacks.
+---
+ net/captivedetection/captivedetection.go  | 11 ++++++--
+ net/captivedetection/mobile_linux_test.go | 14 ++++++++++
+ net/netknob/mobile_linux_test.go          | 18 +++++++++++++
+ net/netknob/netknob.go                    |  5 ++--
+ net/netmon/mobile_linux_test.go           | 31 +++++++++++++++++++++++
+ net/netmon/netmon.go                      |  9 ++++++-
+ 6 files changed, 83 insertions(+), 5 deletions(-)
+ create mode 100644 net/captivedetection/mobile_linux_test.go
+ create mode 100644 net/netknob/mobile_linux_test.go
+ create mode 100644 net/netmon/mobile_linux_test.go
+
+diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/captivedetection.go
+index 024d136..89310e5 100644
+--- a/net/captivedetection/captivedetection.go
++++ b/net/captivedetection/captivedetection.go
+@@ -21,6 +21,7 @@
+ 	"tailscale.com/syncs"
+ 	"tailscale.com/tailcfg"
+ 	"tailscale.com/types/logger"
++	"tailscale.com/version/distro"
+ )
+ 
+ // Detector checks whether the system is behind a captive portal.
+@@ -74,7 +75,11 @@ func (d *Detector) Now() time.Time {
+ // This function might take a while to return, as it will attempt to detect a captive portal on all available interfaces
+ // by performing multiple HTTP requests. It should be called in a separate goroutine if you want to avoid blocking.
+ func (d *Detector) Detect(ctx context.Context, netMon *netmon.Monitor, derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID) (found bool) {
+-	return d.detectCaptivePortalWithGOOS(ctx, netMon, derpMap, preferredDERPRegionID, runtime.GOOS)
++	goos := runtime.GOOS
++	if distro.Get() == distro.Android {
++		goos = "android"
++	}
++	return d.detectCaptivePortalWithGOOS(ctx, netMon, derpMap, preferredDERPRegionID, goos)
+ }
+ 
+ func (d *Detector) detectCaptivePortalWithGOOS(ctx context.Context, netMon *netmon.Monitor, derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID, goos string) (found bool) {
+@@ -128,7 +133,9 @@ func interfaceNameDoesNotNeedCaptiveDetection(ifName string, goos string) bool {
+ 	} else if goos == "darwin" || goos == "ios" {
+ 		excludedPrefixes = append(excludedPrefixes, "pdp", "awdl", "bridge", "ap", "utun", "tap", "llw", "anpi", "lo", "stf", "gif", "xhc", "pktap")
+ 	} else if goos == "android" {
+-		excludedPrefixes = append(excludedPrefixes, "rmnet", "p2p", "dummy", "sit")
++		// CLAT adds a v4- interface on IPv6-only networks.
++		ifName = strings.TrimPrefix(ifName, "v4-")
++		excludedPrefixes = append(excludedPrefixes, "rmnet", "ccmni", "p2p", "dummy", "sit")
+ 	}
+ 	for _, prefix := range excludedPrefixes {
+ 		if strings.HasPrefix(ifName, prefix) {
+diff --git a/net/captivedetection/mobile_linux_test.go b/net/captivedetection/mobile_linux_test.go
+new file mode 100644
+index 0000000..9a16022
+--- /dev/null
++++ b/net/captivedetection/mobile_linux_test.go
+@@ -0,0 +1,14 @@
++package captivedetection
++
++import "testing"
++
++func TestMobilePortalInterfaces(t *testing.T) {
++	for _, name := range []string{"rmnet_data0", "v4-rmnet_data0", "ccmni0", "v4-ccmni0"} {
++		if !interfaceNameDoesNotNeedCaptiveDetection(name, "android") {
++			t.Errorf("would probe cellular interface %s", name)
++		}
++	}
++	if interfaceNameDoesNotNeedCaptiveDetection("wlan0", "android") {
++		t.Error("skipped Wi-Fi portal detection")
++	}
++}
+diff --git a/net/netknob/mobile_linux_test.go b/net/netknob/mobile_linux_test.go
+new file mode 100644
+index 0000000..c750e75
+--- /dev/null
++++ b/net/netknob/mobile_linux_test.go
+@@ -0,0 +1,18 @@
++package netknob
++
++import (
++	"testing"
++	"time"
++
++	"tailscale.com/version/distro"
++)
++
++func TestMobileKeepAlive(t *testing.T) {
++	want := 30 * time.Second
++	if distro.Get() == distro.Android {
++		want = -1
++	}
++	if got := PlatformTCPKeepAlive(); got != want {
++		t.Fatalf("keepalive on %s = %v, want %v", distro.Get(), got, want)
++	}
++}
+diff --git a/net/netknob/netknob.go b/net/netknob/netknob.go
+index a870af8..51acecf 100644
+--- a/net/netknob/netknob.go
++++ b/net/netknob/netknob.go
+@@ -7,13 +7,14 @@
+ import (
+ 	"runtime"
+ 	"time"
++
++	"tailscale.com/version/distro"
+ )
+ 
+ // PlatformTCPKeepAlive returns the default net.Dialer.KeepAlive
+ // value for the current runtime.GOOS.
+ func PlatformTCPKeepAlive() time.Duration {
+-	switch runtime.GOOS {
+-	case "ios", "android":
++	if runtime.GOOS == "ios" || runtime.GOOS == "android" || distro.Get() == distro.Android {
+ 		// Disable TCP keep-alives on mobile platforms.
+ 		// See https://github.com/golang/go/issues/48622.
+ 		//
+diff --git a/net/netmon/mobile_linux_test.go b/net/netmon/mobile_linux_test.go
+new file mode 100644
+index 0000000..11dd3ca
+--- /dev/null
++++ b/net/netmon/mobile_linux_test.go
+@@ -0,0 +1,31 @@
++package netmon
++
++import (
++	"testing"
++	"time"
++
++	"tailscale.com/version/distro"
++)
++
++func TestMobileWake(t *testing.T) {
++	m := &Monitor{change: make(chan bool, 1), lastWall: wallTime().Add(-time.Minute)}
++	android := distro.Get() == distro.Android
++	if forced := m.checkWallTimeAdvanceLocked(); forced == android {
++		t.Fatalf("short wake on %s: forced=%t", distro.Get(), forced)
++	}
++	if android {
++		select {
++		case force := <-m.change:
++			if force {
++				t.Fatal("brief wake forced network callbacks")
++			}
++		default:
++			t.Fatal("brief wake skipped the interface check")
++		}
++	}
++	m.resetTimeJumpedLocked()
++	m.lastWall = wallTime().Add(-majorTimeJumpThreshold)
++	if !m.checkWallTimeAdvanceLocked() {
++		t.Fatal("long sleep did not trigger recovery")
++	}
++}
+diff --git a/net/netmon/netmon.go b/net/netmon/netmon.go
+index 232ddb4..f971bef 100644
+--- a/net/netmon/netmon.go
++++ b/net/netmon/netmon.go
+@@ -23,6 +23,7 @@
+ 	"tailscale.com/util/clientmetric"
+ 	"tailscale.com/util/eventbus"
+ 	"tailscale.com/util/set"
++	"tailscale.com/version/distro"
+ )
+ 
+ // pollWallTimeInterval is how often we check the time to check
+@@ -734,7 +735,13 @@ func (m *Monitor) checkWallTimeAdvanceLocked() bool {
+ 	}
+ 	now := wallTime()
+ 	if elapsed := now.Sub(m.lastWall); elapsed > pollWallTimeInterval*3/2 {
+-		m.jumpDuration = elapsed
++		if elapsed < majorTimeJumpThreshold && distro.Get() == distro.Android {
++			// On a brief Android wake, check for a handoff without forcing
++			// a STUN probe or reconnect when the network is unchanged.
++			m.Poll()
++		} else {
++			m.jumpDuration = elapsed
++		}
+ 	}
+ 	m.lastWall = now
+ 	return m.jumpDuration != 0

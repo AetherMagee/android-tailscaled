@@ -37,6 +37,12 @@ Every 30 seconds, the helper checks `tailscale status --json` for this device an
 
 The helper maintains a marked block and restores it if a hosts manager rewrites the file. Disconnecting or logging out clears the block on the next check. Stopping the service, disabling sync and restarting, or uninstalling clears it immediately while the mount is available. Turn off sync before removing the hosts provider.
 
+### Cellular and idle behavior
+
+The daemon uses Android's TCP keepalive defaults and skips captive portal probes on `rmnet` and `ccmni` cellular interfaces, including their `v4-` counterparts. After a brief sleep it checks for network changes locally. A Wi-Fi or cellular handoff still triggers network discovery, as does waking after 10 minutes or more.
+
+Staying reachable still requires some traffic, including control and relay messages. The optional hosts sync reads the local daemon over a Unix socket and does not ping peers.
+
 ### Routing priority
 
 Tailscale installs one policy rule, `not fwmark 0x40000000/0x60000000 lookup 52`, at `IP_RULE_PRIORITY`:
@@ -56,6 +62,7 @@ Tailscale installs one policy rule, `not fwmark 0x40000000/0x60000000 lookup 52`
 | socket/state in `/data/adb/tailscale` | `tailscale` CLI works without `--socket` |
 | no-op OS DNS configurator | Android has no `resolv.conf` |
 | netd's protected-from-VPN bit on tailscaled's sockets | VPN apps don't capture Tailscale's own traffic |
+| mobile TCP keepalives, portal checks and wake handling | avoid redundant network probes on Android |
 | Tailscale SSH as `root` | no `/etc/passwd`/`getent` on Android; toybox `id` lacks `-z`; Android PATH. Sessions start in `/data/adb/tailscale/home` with `/system/bin/sh` |
 
 Also omitted from the build: `portlist` (no reporting of listening services to the control plane) and server-only features (AWS, Kubernetes, systemd, …).

@@ -37,6 +37,8 @@ if [ -z "${SKIP_TESTS:-}" ]; then
 	echo "==> testing patched packages"
 	# shellcheck disable=SC2086
 	go test -skip "$TEST_SKIP" $TEST_PKGS
+	# Keep the mobile tests offline (the full captive portal suite uses live endpoints).
+	go test -run '^TestMobile|^TestTimeJumped' ./net/netknob ./net/netmon ./net/captivedetection
 fi
 
 echo "==> building linux/arm64"
